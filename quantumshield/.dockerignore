@@ -1,0 +1,33 @@
+# Everything listed here is excluded from the "build context" — the set of
+# files Docker uploads to the build daemon before running the Dockerfile.
+#
+# Two reasons this matters:
+#   1. Speed. target/ can be hundreds of megabytes; sending it on every
+#      build is pure waste, since the Dockerfile compiles from source anyway.
+#   2. Safety. Anything in the context can be COPYed into an image, and
+#      image layers are readable by anyone who can pull the image. Keeping
+#      .env and keys out of the context makes leaking them impossible
+#      rather than merely unlikely.
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+.git/
+.gitignore
+
+.env
+.env.*
+*.pem
+*.key
+*.jks
+*.p12
+
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+
+*.log
+HELP.md
+README.md

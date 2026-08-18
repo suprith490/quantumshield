@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  /* --- QuantumShield design tokens --- */
+  --color-void: #0B0F14;       /* page background: near-black navy, not pure black */
+  --color-surface: #121821;    /* card / panel background */
+  --color-surface-2: #182029;  /* raised surface, e.g. hovered rows */
+  --color-line: #1E2733;       /* hairline borders */
+  --color-ink: #E6EDF3;        /* primary text */
+  --color-ink-dim: #7C8A9A;    /* secondary / muted text */
+  --color-quantum: #4CD3C2;    /* signature accent -- cold teal, not the common terracotta/acid-green */
+  --color-quantum-dim: #2A5A54;
+  --color-amber: #E8A33D;      /* reserved ONLY for locked/warning states */
+  --color-danger: #E5484D;
+
+  --font-display: "Sora", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+body {
+  background-color: var(--color-void);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+}
+
+/* Visible keyboard focus everywhere -- accessibility floor, not optional */
+:focus-visible {
+  outline: 2px solid var(--color-quantum);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* --- LatticeMark points: slow ambient pulse, disabled under reduced-motion by the rule above --- */
+@keyframes lattice-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+.lattice-point {
+  animation: lattice-pulse 3.6s ease-in-out infinite;
+}
+
+/* --- Shared form field look, used by AuthPage --- */
+.qs-field {
+  background-color: var(--color-surface-2);
+  border: 1px solid var(--color-line);
+  color: var(--color-ink);
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  width: 100%;
+  transition: border-color 0.15s ease;
+}
+.qs-field::placeholder {
+  color: var(--color-ink-dim);
+}
+.qs-field:focus {
+  border-color: var(--color-quantum);
+}
