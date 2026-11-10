@@ -1,0 +1,152 @@
+# =====================================================================
+# QuantumShield — full stack, one command
+# =====================================================================
+#
+#   cp .env.example .env      # then edit the secrets in it
+#   docker compose up --build
+#
+#   frontend  → http://localhost
+#   swagger   → http://localhost/api/swagger-ui.html
+#
+# WHAT COMPOSE ACTUALLY GIVES YOU (worth being able to explain):
+# Four containers on one private virtual network, where each is reachable
+# from the others by its SERVICE NAME as a hostname. That is why the
+# backend's datasource URL says `postgres:5432` and NGINX proxies to
+# `backend:9797` — no IP addresses anywhere, and nothing breaks when Docker
+# assigns different IPs on the next restart.
+#
+# Note which ports are published to your machine and which are not. Only
+# the frontend's port 80 is. Postgres and Redis are deliberately NOT
+# published: they are reachable by the backend over the internal network
+# but not from the host or the internet. Publishing a database port is one
+# of the most common ways student projects end up with a compromised
+# server — an open 5432 with a weak password gets found by automated
+# scanners within hours.
+
+services:
+  # -------------------------------------------------------------------
+  # PostgreSQL — persistent storage
+  # -------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: quantumshield-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-quantumshield}
+      POSTGRES_USER: ${POSTGRES_USER:-quantumshield}
+      # No default. Compose fails to start if .env doesn't define it, which
+      # is the point — a database whose password is whatever a tutorial
+      # suggested is not a database with a password.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    volumes:
+      # A NAMED VOLUME. Container filesystems are ephemeral — everything
+      # written inside a container is destroyed with it. This mounts
+      # Docker-managed storage at Postgres's data directory, so `docker
+      # compose down` and a rebuild leave your users and audit logs intact.
+      # (`docker compose down -v` deletes the volume too — that is the
+      # command that wipes the database, and the -v is easy to type by
+      # accident.)
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Compose's dependency ordering alone only waits for a container to
+      # START, not to be READY. Postgres takes a few seconds to initialise,
+      # during which it accepts TCP connections but rejects queries. Without
+      # this check the backend starts first, fails to connect, and exits.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-quantumshield}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [quantumshield-net]
+
+  # -------------------------------------------------------------------
+  # Redis — shared rate-limit counters
+  # -------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: quantumshield-redis
+    restart: unless-stopped
+    # appendonly yes turns on Redis's write-ahead log so counters and active
+    # IP blocks survive a restart. Without it a restart silently clears
+    # every block — an attacker who can cause a restart clears their own ban.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [quantumshield-net]
+
+  # -------------------------------------------------------------------
+  # Spring Boot backend
+  # -------------------------------------------------------------------
+  backend:
+    build:
+      context: ./quantumshield
+      dockerfile: Dockerfile
+    container_name: quantumshield-backend
+    restart: unless-stopped
+    environment:
+      # Activates application-docker.properties on top of the baseline
+      # application.properties (Postgres instead of H2, Redis rate limiting,
+      # H2 console off).
+      SPRING_PROFILES_ACTIVE: docker
+      POSTGRES_DB: ${POSTGRES_DB:-quantumshield}
+      POSTGRES_USER: ${POSTGRES_USER:-quantumshield}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      # Injected from the environment, never baked into the image. Anyone who
+      # can pull an image can read every layer in it, so a secret written
+      # into a Dockerfile is a published secret.
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy   # waits for READY, not merely started
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # Uses the actuator endpoint permitted in SecurityConfig. NGINX has no
+      # retry logic of its own, so letting the backend report readiness keeps
+      # the frontend from proxying to a JVM that is still booting.
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9797/actuator/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      # Spring Boot needs time to start; without this grace period the first
+      # few checks fail and the container is marked unhealthy prematurely.
+      start_period: 40s
+    # Deliberately no `ports:` mapping. The backend is reachable only through
+    # NGINX. Exposing 9797 directly would let clients bypass the proxy — and
+    # with it the X-Forwarded-For header the rate limiter and audit log
+    # depend on.
+    networks: [quantumshield-net]
+
+  # -------------------------------------------------------------------
+  # React frontend, served by NGINX (also the reverse proxy)
+  # -------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./quantumshield-frontend
+      dockerfile: Dockerfile
+    container_name: quantumshield-frontend
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"   # the ONLY port published to your machine
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [quantumshield-net]
+
+# ---------------------------------------------------------------------
+# Named volumes — Docker-managed storage that outlives containers
+# ---------------------------------------------------------------------
+volumes:
+  postgres-data:
+  redis-data:
+
+# ---------------------------------------------------------------------
+# Private network — isolates these containers from anything else running
+# ---------------------------------------------------------------------
+networks:
+  quantumshield-net:
+    driver: bridge

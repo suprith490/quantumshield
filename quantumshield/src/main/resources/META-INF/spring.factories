@@ -1,0 +1,5 @@
+# Registers the DATABASE_URL -> JDBC translation with Spring Boot.
+# Boot reads the newer org.springframework.boot.EnvironmentPostProcessor key,
+# and retains the legacy org.springframework.boot.env one for compatibility.
+org.springframework.boot.EnvironmentPostProcessor=\
+com.quantumshield.config.RenderDatabaseEnvironmentPostProcessor

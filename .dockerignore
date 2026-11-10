@@ -1,0 +1,46 @@
+# =====================================================================
+# Build context for the ROOT Dockerfile (Render's single-image build).
+# =====================================================================
+# Docker only reads a .dockerignore at the CONTEXT root. Render builds this
+# image with `dockerContext: .` (the repo root), so the .dockerignore files
+# under quantumshield/ and quantumshield-frontend/ do NOT apply here -- this
+# file does. It must exist, or every build uploads .git/, both node_modules
+# trees and target/ before compilation even starts.
+#
+# Note what is intentionally NOT excluded: quantumshield-frontend/package-lock.json
+# and quantumshield/pom.xml are required by the build stages.
+
+# --- VCS / CI -------------------------------------------------------
+.git/
+.github/
+.gitignore
+
+# --- Backend build output -------------------------------------------
+quantumshield/target/
+
+# --- Frontend build output / deps -----------------------------------
+quantumshield-frontend/node_modules/
+quantumshield-frontend/dist/
+quantumshield-frontend/.vite/
+
+# --- Secrets --------------------------------------------------------
+# Anything in the context can be COPYed into an image, and image layers are
+# readable by anyone who can pull it. Keeping these out makes leaking them
+# impossible rather than merely unlikely.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.jks
+
+# --- Local runtime data ---------------------------------------------
+# Redis AOF files from a local `docker compose up`.
+appendonlydir/
+
+# --- IDE / OS -------------------------------------------------------
+.idea/
+.vscode/
+*.iml
+.DS_Store
+*.log

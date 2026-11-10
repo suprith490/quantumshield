@@ -1,0 +1,122 @@
+# =====================================================================
+# QuantumShield — Render Blueprint (single-image deployment)
+# =====================================================================
+#
+# Deploy from the Render Dashboard: New > Blueprint, pick this repository,
+# and Render reads this file to provision everything in one pass.
+#
+# WHY ONE WEB SERVICE AND NOT TWO
+# -------------------------------
+# The obvious split is a frontend service plus a backend service talking
+# over Render's private network. That does not work on the free plan:
+#
+#   Free web services can SEND private-network traffic, but they cannot
+#   RECEIVE it. (https://render.com/docs/private-network)
+#
+# A free frontend proxying /api to a backend's private hostname therefore
+# gets a 502 on every request. Rather than charging for a paid private
+# service, this blueprint ships ONE image that contains both halves:
+#
+#   browser ──▶ :$PORT  NGINX ─┬─▶ static React bundle
+#                              └─▶ 127.0.0.1:9797 Spring Boot
+#
+# The root Dockerfile builds it. NGINX still strips the /api prefix and
+# upgrades /ws, so the React code is unchanged -- it just proxies over
+# loopback instead of across the private network. One service also means
+# one spin-down (free instances idle out after 15 minutes) instead of two
+# cold starts on the first request of the day.
+#
+# The Postgres and Key Value links below are unchanged and still correct:
+# free services CAN send to Render data stores over the private network.
+#
+# TRADE-OFFS OF THE FREE PLAN (know these before demoing)
+# ------------------------------------------------------
+#   * Free Postgres EXPIRES 30 DAYS after creation. The data is deleted
+#     after a 14-day grace period. Not suitable for anything long-lived.
+#   * Free Key Value is in memory only: rate-limit counters and active IP
+#     blocks reset whenever the instance restarts.
+#   * 512 MB RAM / 0.1 CPU. The JVM heap is capped at 70% of the container
+#     (see JAVA_OPTS in the Dockerfile) so it is not OOM-killed.
+#   * The service spins down after 15 minutes idle; the next request takes
+#     about a minute to come back up.
+
+services:
+  # -------------------------------------------------------------------
+  # React bundle + NGINX reverse proxy + Spring Boot — ONE container
+  # -------------------------------------------------------------------
+  - type: web
+    name: quantumshield
+    runtime: docker
+    plan: free
+    region: oregon
+    # Root Dockerfile combines the two apps; see its header comment.
+    # rootDir is deliberately NOT set: the build context must include both
+    # quantumshield/ and quantumshield-frontend/, which are siblings.
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Proxied by NGINX to Spring's /actuator/health. This checks the whole
+    # path -- NGINX up, proxy working, JVM up, DB/Redis reachable -- not
+    # just that a port is open.
+    healthCheckPath: /api/actuator/health
+    envVars:
+      # Activates application-docker.properties: Postgres instead of H2,
+      # Redis-backed rate limiting, H2 console off, fail-fast if
+      # JWT_SECRET is missing.
+      - key: SPRING_PROFILES_ACTIVE
+        value: docker
+
+      # Full postgresql:// URI. RenderDatabaseEnvironmentPostProcessor
+      # splits it into the JDBC URL, username and password at startup.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: quantumshield-db
+          property: connectionString
+
+      # Rate-limit counters live in Key Value so they survive a JVM
+      # restart. Private-network hostname: never reachable from the
+      # public internet.
+      - key: REDIS_HOST
+        fromService:
+          type: keyvalue
+          name: quantumshield-redis
+          property: host
+      - key: REDIS_PORT
+        fromService:
+          type: keyvalue
+          name: quantumshield-redis
+          property: port
+
+      # HS256 signing key. Render generates a fresh 256-bit value on first
+      # creation, so it never appears in this file or in git history.
+      # Anyone holding it can forge a token for ANY user, including an
+      # ADMIN, so it must be random and must never be committed.
+      - key: JWT_SECRET
+        generateValue: true
+
+      # Render injects PORT=10000 and NGINX binds to it. The backend is
+      # pinned to 127.0.0.1:9797 by deploy/start-backend.sh, so the two
+      # never fight over the public port.
+
+  # -------------------------------------------------------------------
+  # Redis-compatible Key Value — shared rate-limit counters
+  # -------------------------------------------------------------------
+  - type: keyvalue
+    name: quantumshield-redis
+    plan: free
+    region: oregon
+    # Empty list = reachable ONLY from other Render services in this
+    # region. An internet-facing Redis with no password is one of the most
+    # reliably exploited misconfigurations there is, so it stays private.
+    ipAllowList: []
+
+# ---------------------------------------------------------------------
+# PostgreSQL — persistent storage
+# ---------------------------------------------------------------------
+databases:
+  - name: quantumshield-db
+    plan: free
+    region: oregon
+    databaseName: quantumshield
+    user: quantumshield
+    # Private-network access only, same reasoning as Key Value.
+    ipAllowList: []

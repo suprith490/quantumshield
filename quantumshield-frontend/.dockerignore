@@ -1,0 +1,24 @@
+# Excluded from the Docker build context — see the backend's .dockerignore
+# for the reasoning.
+#
+# node_modules is the critical entry here. Excluding it is not just a size
+# optimisation: your host's node_modules may contain packages compiled for
+# your OS/architecture, and copying those into a Linux container produces
+# binaries that fail at runtime in confusing ways. The image runs `npm ci`
+# to build a clean, correct tree for the container's own platform.
+node_modules/
+dist/
+.vite/
+
+.git/
+.gitignore
+
+.env
+.env.*
+
+.idea/
+.vscode/
+
+*.log
+npm-debug.log*
+README.md

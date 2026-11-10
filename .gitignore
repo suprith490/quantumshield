@@ -1,0 +1,64 @@
+# =====================================================================
+# QuantumShield — files git must never track
+# =====================================================================
+
+# --- Secrets -------------------------------------------------------
+# The single most important entry in this file. .env holds the JWT signing
+# key and the database password; committing it once puts both in git
+# history permanently, where deleting them later does not remove them.
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.jks
+
+# --- Build output --------------------------------------------------
+# Compiled artefacts are reproducible from source, so tracking them only
+# creates merge conflicts on files nobody reads.
+target/
+build/
+out/
+*.jar
+*.war
+!.mvn/wrapper/maven-wrapper.jar
+
+# --- Node ----------------------------------------------------------
+# node_modules is huge and fully reconstructible from package-lock.json,
+# which IS committed — that lockfile is what makes `npm ci` reproducible.
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.local
+
+# --- IDE / editor --------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+!.vscode/extensions.json
+.settings/
+.project
+.classpath
+.factorypath
+*.swp
+*~
+
+# --- OS ------------------------------------------------------------
+.DS_Store
+Thumbs.db
+
+# --- Logs / runtime ------------------------------------------------
+*.log
+logs/
+npm-debug.log*
+yarn-error.log*
+
+# --- Project-specific ----------------------------------------------
+# Benchmark exports are generated artefacts — regenerate them from the
+# dashboard rather than tracking binary churn.
+*.csv.bak
+benchmark-exports/

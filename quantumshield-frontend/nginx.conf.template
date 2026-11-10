@@ -1,0 +1,123 @@
+# =====================================================================
+# NGINX config for the QuantumShield frontend container
+# =====================================================================
+# This file does three jobs:
+#   1. serve the built React bundle
+#   2. make client-side routing work on refresh
+#   3. reverse-proxy /api and /ws to the backend container
+#
+# Job 3 is what lets the browser see ONE origin. Without it the React app
+# at :80 calling the backend at :9797 would be a cross-origin request, and
+# the browser would block it unless the backend sent CORS headers. Proxying
+# side-steps CORS entirely rather than configuring around it — the same
+# trick vite.config.ts uses in development.
+
+server {
+    # PORT is injected by the platform at start (Render defaults to 10000).
+    # Compose leaves it at 80 via the Dockerfile's ENV default.
+    listen ${PORT};
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # -----------------------------------------------------------------
+    # 1 + 2. Static files, with SPA fallback
+    # -----------------------------------------------------------------
+    # try_files is the important line. React Router handles /tools/aes in
+    # the BROWSER; the server has no such file. On a normal navigation
+    # that's fine (JS does the routing), but on a hard refresh or a pasted
+    # link the browser asks NGINX for /tools/aes directly and would get a
+    # 404. This says: try the literal file, then a directory, and if
+    # neither exists hand back index.html so the React app boots and
+    # resolves the route itself. Missing this line is the classic "my SPA
+    # 404s on refresh but works when I click" bug.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Hashed asset filenames (index-B7xK2p.js) change whenever content
+    # changes, so they can be cached indefinitely — a stale one is
+    # impossible by construction. index.html must NEVER be cached this way,
+    # or browsers keep loading an old page that points at deleted bundles.
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # -----------------------------------------------------------------
+    # 3. API reverse proxy
+    # -----------------------------------------------------------------
+    # BACKEND_ADDR is filled in by NGINX's envsubst step at container start
+    # (this file lives in /etc/nginx/templates). Docker Compose keeps
+    # 'backend:9797'; Render has no compose DNS, so it supplies the
+    # backend's private-network hostname, e.g. 'quantumshield-backend:10000'.
+    #
+    # The trailing slash on proxy_pass is load-bearing: it makes NGINX STRIP
+    # the /api prefix, so /api/users/login reaches Spring as /users/login —
+    # matching the controller mappings, which have no /api in them. Drop
+    # that slash and every request 404s.
+    location /api/ {
+        proxy_pass http://${BACKEND_ADDR}/;
+
+        proxy_set_header Host $host;
+        # Without X-Forwarded-For, every request reaching Spring appears to
+        # come from NGINX's container IP. The rate limiter would then see
+        # all users as one client and throttle them collectively, and the
+        # audit log would record one useless IP for everybody.
+        # RateLimitFilter.resolveClientIp() reads exactly this header.
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # File encryption endpoints accept up to 50 MB (see
+        # spring.servlet.multipart.max-file-size). NGINX's own default cap
+        # is 1 MB and it would reject the upload with a 413 before Spring
+        # ever saw it — so the two limits must agree.
+        client_max_body_size 50m;
+
+        # Benchmark runs with a high repetition count can legitimately take
+        # a while; the default 60s read timeout would cut them off.
+        proxy_read_timeout 300s;
+    }
+
+    # -----------------------------------------------------------------
+    # 4. WebSocket proxy (secure chat)
+    # -----------------------------------------------------------------
+    # A WebSocket starts as an HTTP request carrying "Upgrade: websocket".
+    # A plain proxy drops hop-by-hop headers like Upgrade, so the handshake
+    # silently degrades to ordinary HTTP and the connection dies with a
+    # 400. These four lines are what make the upgrade survive the hop.
+    location /ws/ {
+        proxy_pass http://${BACKEND_ADDR}/ws/;
+
+        proxy_http_version 1.1;                    # 1.0 cannot upgrade
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        # An idle chat socket sends nothing for long stretches. The default
+        # 60s timeout would disconnect users who simply hadn't typed.
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # -----------------------------------------------------------------
+    # Baseline security headers
+    # -----------------------------------------------------------------
+    # Cheap, standard hardening. Each one closes a specific attack:
+    #   nosniff        — stops the browser guessing that an uploaded .txt is
+    #                    really JavaScript and executing it
+    #   DENY framing   — stops clickjacking (your UI invisibly embedded in
+    #                    an attacker's page over their own buttons)
+    #   Referrer-Policy— stops JWTs in WebSocket query strings leaking to
+    #                    third-party sites via the Referer header
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+    gzip_min_length 1024;
+}
